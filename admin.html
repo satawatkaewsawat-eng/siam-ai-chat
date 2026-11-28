@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>ตั้งค่าบอทและสร้างลิงก์เฉพาะ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:sans-serif;background:#0f172a;color:#f8fafc;display:flex;justify-content:center;padding:clamp(10px,3vw,24px)}
+.box{width:100%;max-width:760px;background:#1e293b;padding:clamp(14px,3vw,24px);border-radius:16px;border:1px solid #334155}
+.top-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+h2{margin:0;font-size:clamp(18px,3.8vw,24px)}
+label{display:block;margin:12px 0 5px;font-weight:700;font-size:14px}
+.hint{font-size:12px;color:#94a3b8;margin:-2px 0 5px}
+input,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:15px;line-height:1.45}
+textarea{min-height:92px;resize:vertical}
+button{padding:11px 16px;border:0;border-radius:10px;color:#fff;font-weight:700;font-size:14px;cursor:pointer;min-height:42px}
+.reset-btn{background:#ef4444}
+.save-btn{background:#22c55e;width:100%;margin-top:14px;font-size:16px}
+.copy-btn{background:#3b82f6;flex:0 0 auto}
+.link-box{margin-top:14px;padding:12px;border-radius:12px;background:#0f172a;border:1px solid #334155;display:none}
+.link-title{font-size:13px;font-weight:700;color:#e2e8f0}
+.link-row{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+.link-row input{flex:1 1 220px;min-width:0}
+#st{margin-top:10px;color:#86efac;font-weight:700;font-size:14px}
+@media (max-width:520px){
+  .link-row button,.reset-btn{width:100%}
+}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="top-bar">
+    <h2>ตั้งค่าบอท (สร้างลิงก์เฉพาะไม่ซ้ำกัน)</h2>
+    <button type="button" class="reset-btn" id="resetBtn">ล้างข้อมูลเก่าทั้งหมด (เริ่มใหม่)</button>
+  </div>
+
+  <label>1. ชื่อบอท / ชื่อบริษัท</label>
+  <input id="name" placeholder="กรอกชื่อบอทหรือชื่อร้าน...">
+
+  <label>2. ข้อความต้อนรับลูกค้า</label>
+  <input id="welcome" placeholder="กรอกข้อความทักทายลูกค้า...">
+
+  <label>3. ปุ่มคำถามด่วน และ คำตอบ (1 บรรทัด = 1 ปุ่ม)</label>
+  <div class="hint">รูปแบบ: <b>คำถาม | คำตอบ</b> (ใช้เครื่องหมาย | คั่นกลาง)</div>
+  <textarea id="btns" placeholder="ตัวอย่าง:&#10;ราคาเท่าไหร่ | เริ่มต้น 290 บาทครับ&#10;ติดต่อยังไง | โทร 099-429-4170"></textarea>
+
+  <label>4. ข้อมูลทั่วไป (ตอบเมื่อลูกค้าพิมพ์ถามนอกเหนือจากปุ่มด้านบน)</label>
+  <textarea id="info" placeholder="กรอกรายละเอียดสินค้า/บริการ..."></textarea>
+
+  <button type="button" class="save-btn" id="saveBtn">บันทึกข้อมูลใหม่ และสร้างลิงก์ลูกค้า</button>
+  <div id="st"></div>
+
+  <div class="link-box" id="linkBox">
+    <div class="link-title">ลิงก์เฉพาะสำหรับเปิดบนเครื่องนี้:</div>
+    <div class="link-row">
+      <input id="localUrl" readonly>
+      <button type="button" class="copy-btn" data-target="localUrl">Copy</button>
+    </div>
+
+    <div class="link-title" style="margin-top:10px">ลิงก์เฉพาะสำหรับส่งให้ลูกค้า (มือถือ / iPad / Wi-Fi เดียวกัน):</div>
+    <div class="link-row">
+      <input id="lanUrl" readonly>
+      <button type="button" class="copy-btn" data-target="lanUrl">Copy</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const nl = String.fromCharCode(10);
+
+function clearForm() {
+  document.getElementById("name").value = "";
+  document.getElementById("welcome").value = "";
+  document.getElementById("btns").value = "";
+  document.getElementById("info").value = "";
+  document.getElementById("linkBox").style.display = "none";
+}
+
+fetch("/api/config?t=" + Date.now()).then(r => r.json()).then(d => {
+  document.getElementById("name").value = d.bot_name || "";
+  document.getElementById("welcome").value = d.welcome_message || "";
+  if (Array.isArray(d.qa_pairs) && d.qa_pairs.length > 0) {
+    document.getElementById("btns").value = d.qa_pairs
+      .map(item => item.a ? `${item.q} | ${item.a}` : item.q)
+      .join(nl);
+  } else {
+    document.getElementById("btns").value = "";
+  }
+  document.getElementById("info").value = d.knowledge || "";
+});
+
+document.getElementById("resetBtn").addEventListener("click", function() {
+  const st = document.getElementById("st");
+  st.textContent = "กำลังล้างข้อมูลเก่า...";
+  fetch("/api/reset", { method: "POST" })
+    .then(r => r.json())
+    .then(d => {
+      clearForm();
+      st.textContent = d.message || "ล้างข้อมูลเก่าทั้งหมดเรียบร้อย!";
+    })
+    .catch(e => { st.textContent = "ล้างข้อมูลไม่สำเร็จ: " + e.message; });
+});
+
+document.getElementById("saveBtn").addEventListener("click", function() {
+  const st = document.getElementById("st");
+  st.textContent = "กำลังบันทึกและสร้างลิงก์ใหม่...";
+
+  const lines = document.getElementById("btns").value.split(nl).map(s => s.trim()).filter(Boolean);
+  const qaPairs = lines.map(line => {
+    const idx = line.indexOf("|");
+    if (idx !== -1) {
+      return { q: line.slice(0, idx).trim(), a: line.slice(idx + 1).trim() };
+    }
+    return { q: line, a: "" };
+  }).filter(item => item.q);
+
+  const payload = {
+    bot_name: document.getElementById("name").value.trim(),
+    welcome_message: document.getElementById("welcome").value.trim(),
+    qa_pairs: qaPairs,
+    knowledge: document.getElementById("info").value.trim()
+  };
+
+  fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })
+  .then(r => r.json())
+  .then(d => {
+    st.textContent = d.message || "บันทึกเรียบร้อยแล้ว!";
+    document.getElementById("localUrl").value = d.local_chat_url || (window.location.origin + "/chat");
+    document.getElementById("lanUrl").value = d.lan_chat_url || (window.location.origin + "/chat");
+    document.getElementById("linkBox").style.display = "block";
+  })
+  .catch(e => { st.textContent = "บันทึกไม่สำเร็จ: " + e.message; });
+});
+
+document.querySelectorAll(".copy-btn").forEach(btn => {
+  btn.addEventListener("click", function() {
+    const inp = document.getElementById(btn.getAttribute("data-target"));
+    inp.select();
+    inp.setSelectionRange(0, 99999);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(inp.value).catch(() => { document.execCommand("copy"); });
+    } else {
+      document.execCommand("copy");
+    }
+    document.getElementById("st").textContent = "คัดลอกลิงก์แล้ว: " + inp.value;
+  });
+});
+</script>
+</body>
+</html>
