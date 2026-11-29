@@ -14,8 +14,8 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 EMPTY_CFG = {
     "bot_id": "",
-    "bot_name": "",
-    "welcome_message": "",
+    "bot_name": "siam ai",
+    "welcome_message": "สวัสดีครับพร้อมให้บริการ",
     "qa_pairs": [],
     "quick_buttons": [],
     "knowledge": "",
@@ -76,6 +76,34 @@ def load_cfg(bot_id=None):
     return dict(EMPTY_CFG)
 
 
+def generate_reply(cfg, message):
+    msg = (message or "").strip()
+    msg_lower = msg.lower()
+    qa_pairs = cfg.get("qa_pairs") or []
+
+    for item in qa_pairs:
+        if isinstance(item, dict):
+            q = str(item.get("q") or item.get("question") or "").strip()
+            a = str(item.get("a") or item.get("answer") or "").strip()
+            if q and a and (q.lower() in msg_lower or msg_lower in q.lower()):
+                return a
+
+    knowledge = str(cfg.get("knowledge") or "").strip()
+    if knowledge:
+        for line in knowledge.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            for sep in ("=", ":", "->"):
+                if sep in line:
+                    k, v = line.split(sep, 1)
+                    if k.strip().lower() in msg_lower or msg_lower in k.strip().lower():
+                        return v.strip()
+
+    bot_name = cfg.get("bot_name") or "siam ai"
+    return f"{bot_name} รับข้อความ \"{msg}\" แล้วครับ ขณะนี้ระบบกำลังตอบกลับตามข้อมูลที่ตั้งค่าไว้"
+
+
 @app.route("/")
 @app.route("/admin")
 def admin():
@@ -92,6 +120,21 @@ def chat_page(bot_id=None):
     if os.path.isfile(p):
         return open(p, encoding="utf-8").read()
     return "ไม่พบไฟล์ index.html", 404
+
+
+@app.route("/send-message", methods=["POST"])
+def send_message():
+    payload = request.get_json(silent=True) or {}
+    message = str(payload.get("message") or "").strip()
+    bot_id = payload.get("bot_id") or None
+    cfg = load_cfg(bot_id)
+    reply = generate_reply(cfg, message)
+    return jsonify({
+        "ok": True,
+        "reply": reply,
+        "bot_name": cfg.get("bot_name") or "siam ai",
+        "bot_id": cfg.get("bot_id") or "",
+    })
 
 
 @app.route("/api/config", methods=["GET", "POST"])
