@@ -1,11 +1,15 @@
-from flask import Flask, request, jsonify
-import json, os, socket, uuid
+import json
+import os
+import uuid
+from flask import Flask, jsonify, request
 
 app = Flask(__name__)
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE, "bots_data")
 CFG_PATH = os.path.join(BASE, "bot_config.json")
 INFO_PATH = os.path.join(BASE, "info.txt")
+
 os.makedirs(DATA_DIR, exist_ok=True)
 
 EMPTY_CFG = {
@@ -17,75 +21,60 @@ EMPTY_CFG = {
     "knowledge": "",
 }
 
-def get_lan_ip():
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
 
 def bot_file_path(bot_id):
-    safe_id = "".join(ch for ch in str(bot_id or "") if ch.isalnum() or ch in ("-", "_"))
-    return os.path.join(DATA_DIR, f"{safe_id}.json") if safe_id else None
+    if not bot_id:
+        return None
+    safe_id = "".join(ch for ch in str(bot_id) if ch.isalnum() or ch in ("_", "-"))
+    if not safe_id or safe_id in (".", ".."):
+        return None
+    return os.path.join(DATA_DIR, f"{safe_id}.json")
+
+
+def save_cfg(data, force_new_id=True):
+    current = load_cfg(data.get("bot_id")) if isinstance(data, dict) else dict(EMPTY_CFG)
+    merged = dict(EMPTY_CFG)
+    merged.update(current if isinstance(current, dict) else {})
+    if isinstance(data, dict):
+        merged.update(data)
+
+    existing_id = "".join(
+        ch for ch in str(merged.get("bot_id") or "") if ch.isalnum() or ch in ("_", "-")
+    )
+    if force_new_id or not existing_id:
+        merged["bot_id"] = uuid.uuid4().hex[:8]
+    else:
+        merged["bot_id"] = existing_id
+
+    path = bot_file_path(merged["bot_id"])
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(merged, f, ensure_ascii=False, indent=2)
+
+    with open(CFG_PATH, "w", encoding="utf-8") as f:
+        json.dump(merged, f, ensure_ascii=False, indent=2)
+
+    return merged
+
 
 def load_cfg(bot_id=None):
-    c = dict(EMPTY_CFG)
-    target_path = bot_file_path(bot_id) if bot_id else CFG_PATH
+    target_path = bot_file_path(bot_id) if bot_id else None
     if target_path and os.path.isfile(target_path):
-        try:
-            s = json.load(open(target_path, encoding="utf-8"))
-            c["bot_id"] = str(s.get("bot_id", bot_id or "")).strip()
-            c["bot_name"] = str(s.get("bot_name", "")).strip()
-            c["welcome_message"] = str(s.get("welcome_message", "")).strip()
-            if isinstance(s.get("qa_pairs"), list):
-                pairs = []
-                for item in s["qa_pairs"]:
-                    if isinstance(item, dict) and str(item.get("q", "")).strip():
-                        pairs.append({
-                            "q": str(item["q"]).strip(),
-                            "a": str(item.get("a", "")).strip()
-                        })
-                c["qa_pairs"] = pairs
-                c["quick_buttons"] = [x["q"] for x in pairs]
-            c["knowledge"] = str(s.get("knowledge", "")).strip()
-        except Exception:
-            pass
-    return c
+        with open(target_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            merged = dict(EMPTY_CFG)
+            merged.update(data if isinstance(data, dict) else {})
+            return merged
 
-def save_cfg(d, force_new_id=True):
-    existing_id = str(d.get("bot_id", "")).strip()
-    new_id = uuid.uuid4().hex[:8] if (force_new_id or not existing_id) else existing_id
+    if os.path.isfile(CFG_PATH):
+        with open(CFG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            merged = dict(EMPTY_CFG)
+            merged.update(data if isinstance(data, dict) else {})
+            return merged
 
-    bn = str(d.get("bot_name", "")).strip() or "AI Assistant"
-    wm = str(d.get("welcome_message", "")).strip() or f"สวัสดีครับ ยินดีต้อนรับสู่ {bn} สอบถามข้อมูลได้เลยครับ"
-    pairs = []
-    if isinstance(d.get("qa_pairs"), list):
-        for item in d["qa_pairs"]:
-            if isinstance(item, dict) and str(item.get("q", "")).strip():
-                pairs.append({
-                    "q": str(item["q"]).strip(),
-                    "a": str(item.get("a", "")).strip()
-                })
-    kn = str(d.get("knowledge", "")).strip()
+    return dict(EMPTY_CFG)
 
-    out = {
-        "bot_id": new_id,
-        "bot_name": bn,
-        "welcome_message": wm,
-        "qa_pairs": pairs,
-        "quick_buttons": [x["q"] for x in pairs],
-        "knowledge": kn
-    }
-
-    p_bot = bot_file_path(new_id)
-    if p_bot:
-        json.dump(out, open(p_bot, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    json.dump(out, open(CFG_PATH, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    open(INFO_PATH, "w", encoding="utf-8").write(kn)
-    return out
 
 @app.route("/")
 @app.route("/admin")
@@ -95,26 +84,40 @@ def admin():
         return open(p, encoding="utf-8").read()
     return "ไม่พบไฟล์ admin.html", 404
 
+
 @app.route("/chat")
 @app.route("/chat/<bot_id>")
 def chat_page(bot_id=None):
-    return open(os.path.join(BASE, "index.html"), encoding="utf-8").read()
+    p = os.path.join(BASE, "index.html")
+    if os.path.isfile(p):
+        return open(p, encoding="utf-8").read()
+    return "ไม่พบไฟล์ index.html", 404
+
 
 @app.route("/api/config", methods=["GET", "POST"])
 def api_cfg():
+    base_url = request.host_url.rstrip("/")
     if request.method == "POST":
-        cfg = save_cfg(request.get_json(silent=True) or {}, force_new_id=True)
+        data = request.get_json(silent=True) or {}
+        cfg = save_cfg(data, force_new_id=True)
         bid = cfg["bot_id"]
-        lan_ip = get_lan_ip()
+        share_url = f"{base_url}/chat/{bid}"
         return jsonify({
             "ok": True,
             "message": f"บันทึกและสร้างลิงก์ใหม่แล้ว! (รหัส: {bid})",
             "config": cfg,
-            "local_chat_url": f"http://127.0.0.1:5000/chat/{bid}",
-            "lan_chat_url": f"http://{lan_ip}:5000/chat/{bid}"
+            "bot_id": bid,
+            "chat_url": share_url,
+            "local_chat_url": share_url,
+            "lan_chat_url": share_url,
         })
+
     bot_id = request.args.get("bot_id")
-    return jsonify(load_cfg(bot_id))
+    cfg = load_cfg(bot_id)
+    if cfg.get("bot_id"):
+        cfg["chat_url"] = f"{base_url}/chat/{cfg['bot_id']}"
+    return jsonify(cfg)
+
 
 @app.route("/api/reset", methods=["POST"])
 def api_reset():
@@ -124,28 +127,8 @@ def api_reset():
                 os.remove(path)
             except Exception:
                 pass
-    return jsonify({"ok": True, "message": "ล้างฟอร์มพร้อมกรอกชุดใหม่ (ได้ลิงก์ใหม่ไม่ซ้ำเดิมแน่นอน)"})
+    return jsonify({"ok": True, "message": "รีเซ็ตข้อมูลเรียบร้อยแล้ว"})
 
-@app.route("/send-message", methods=["POST"])
-def send_msg():
-    body = request.get_json(silent=True) or {}
-    raw = str(body.get("message", "")).strip()
-    bot_id = str(body.get("bot_id", "")).strip() or None
-    msg = raw.lower()
-
-    c = load_cfg(bot_id)
-    bn = c["bot_name"] or "AI Assistant"
-    info = c["knowledge"]
-
-    for item in c.get("qa_pairs", []):
-        q = item.get("q", "").strip().lower()
-        a = item.get("a", "").strip()
-        if q and a and (msg == q or q in msg or msg in q):
-            return jsonify({"reply": a, "bot_name": bn})
-
-    if info:
-        return jsonify({"reply": info, "bot_name": bn})
-    return jsonify({"reply": f"สวัสดีครับ ผมคือ {bn} ตอนนี้ยังไม่ได้ตั้งค่าข้อมูลเพิ่มเติมครับ", "bot_name": bn})
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
